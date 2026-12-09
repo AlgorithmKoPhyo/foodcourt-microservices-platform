@@ -1,0 +1,15 @@
+﻿{
+  "name": "audit-logging",
+  "version": "1.0.0",
+  "description": "Immutable WORM audit log and device heartbeat monitor service",
+  "main": "api/server.js",
+  "scripts": {
+    "start": "node api/server.js"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.4",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mongoose": "^8.8.4"
+  }
+}
