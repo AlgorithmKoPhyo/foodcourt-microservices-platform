@@ -43,7 +43,7 @@ jobs:
 
       - name: Check for forbidden cross-service imports
         run: |
-          if grep -rn "services/" services/auth-rbac/api/; then
+          if grep -rnE "['\"](\.\./)*services/(tenant-menu|order-kds|billing-settle|realtime-notify|audit-logging)/" services/; then
             echo "ERROR: Forbidden cross-service import detected!"
             exit 1
           fi
