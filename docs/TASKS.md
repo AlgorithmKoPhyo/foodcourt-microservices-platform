@@ -6,7 +6,7 @@
 - [x] **Task 1.2**: Create `verifyJwt.js` (extracts `{ userId, email, role, stallId }`) and `requireRole.js` (`UR-01..UR-07` + `stall_id` scope guard).
 - [x] **Task 1.3**: Implement `POST /api/v1/auth/register` (`UR-01` self-register; `UR-02..UR-06` manager/admin provisioning with `stall_id` check for `UR-03`/`UR-04`).
 - [x] **Task 1.4**: Implement `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh` (token rotation), `POST /api/v1/auth/logout`, and `GET /api/v1/auth/me`.
-- [ ] **Task 1.5**: Add TOTP 2FA setup/verify endpoints for `UR-05` & `UR-07` + RabbitMQ `auth.login_success` publisher; rebuild & verify via NGINX.
+- [x] **Task 1.5**: Add TOTP 2FA setup/verify endpoints for `UR-05` & `UR-07` + RabbitMQ `auth.login_success` publisher; rebuild & verify via NGINX.
 
 ## Phase 2: `tenant-menu` (:4002 | DB: `fc_tenant_menu` | S3: `fc-menus`, `fc-qrs`)
 - [ ] **Task 2.1**: Base skeleton (`package.json`, `Dockerfile`, `api/server.js`, `api/app.js`, `db.js`, `redis.js`, `s3.js`) + `/api/v1/menus/health`.

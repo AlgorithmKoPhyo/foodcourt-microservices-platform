@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
@@ -7,12 +8,42 @@ const {
   rotateRefreshToken,
   revokeRefreshToken,
 } = require('../services/tokenService');
+const {
+  generateTotpSecret,
+  verifyTotpCode,
+  buildOtpAuthUri,
+} = require('../services/totpService');
+const { publishLoginSuccess } = require('../events/authEventPublisher');
 
 const PRIVILEGED_PROVISIONERS = ['UR-06', 'UR-07'];
 const STALL_SCOPED_ROLES = ['UR-03', 'UR-04'];
 const TWO_FA_REQUIRED_ROLES = ['UR-05', 'UR-07'];
 
-// Helper: Optional Bearer token parser for /register (Manager/Admin provisioning)
+const getSecretKey = () => {
+  const raw = process.env.TOTP_ENC_KEY || process.env.JWT_ACCESS_SECRET || 'fallback-dev-totp-key';
+  return crypto.createHash('sha256').update(raw).digest();
+};
+
+const encryptSecret = (plainText) => {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getSecretKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
+};
+
+const decryptSecret = (cipherText) => {
+  if (!cipherText || typeof cipherText !== 'string') return null;
+  const parts = cipherText.split(':');
+  if (parts.length !== 3) return null;
+  const iv = Buffer.from(parts[0], 'hex');
+  const authTag = Buffer.from(parts[1], 'hex');
+  const encrypted = Buffer.from(parts[2], 'hex');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', getSecretKey(), iv);
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+};
+
 const extractOptionalActor = (req) => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
@@ -21,6 +52,31 @@ const extractOptionalActor = (req) => {
   } catch (_) {
     return null;
   }
+};
+
+const completeLoginSession = async (req, res, user) => {
+  const { accessToken, refreshToken } = await issueTokenPair(user);
+  const ipAddress = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || null;
+
+  await publishLoginSuccess({ user, ipAddress });
+
+  return res.status(200).json({
+    success: true,
+    message: 'Login successful',
+    data: {
+      requires_2fa: false,
+      access_token: accessToken,
+      refresh_token: refreshToken,
+      user: {
+        id: user._id,
+        email: user.email,
+        full_name: user.full_name,
+        role: user.role,
+        stall_id: user.stall_id,
+        is_2fa_enabled: user.is_2fa_enabled,
+      },
+    },
+  });
 };
 
 // POST /api/v1/auth/register
@@ -45,7 +101,6 @@ const register = async (req, res) => {
 
     const targetRole = role || 'UR-01';
 
-    // Public self-registration allows ONLY UR-01 (Customer)
     if (targetRole !== 'UR-01') {
       const actor = extractOptionalActor(req);
       if (!actor || !PRIVILEGED_PROVISIONERS.includes(actor.role)) {
@@ -128,7 +183,7 @@ const login = async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase().trim() }).select('+password_hash');
+    const user = await User.findOne({ email: email.toLowerCase().trim() }).select('+password_hash +totp_secret_enc');
     if (!user || !user.is_active) {
       return res.status(401).json({
         success: false,
@@ -144,8 +199,7 @@ const login = async (req, res) => {
       });
     }
 
-    // Check mandatory 2FA for UR-05 & UR-07 when enabled
-    if (TWO_FA_REQUIRED_ROLES.includes(user.role) && user.is_2fa_enabled) {
+    if (TWO_FA_REQUIRED_ROLES.includes(user.role) && user.is_2fa_enabled && user.totp_secret_enc) {
       const tempToken = jwt.sign(
         { userId: user._id.toString(), purpose: '2FA_PENDING' },
         process.env.JWT_ACCESS_SECRET,
@@ -161,29 +215,144 @@ const login = async (req, res) => {
       });
     }
 
-    const { accessToken, refreshToken } = await issueTokenPair(user);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Login successful',
-      data: {
-        requires_2fa: false,
-        access_token: accessToken,
-        refresh_token: refreshToken,
-        user: {
-          id: user._id,
-          email: user.email,
-          full_name: user.full_name,
-          role: user.role,
-          stall_id: user.stall_id,
-        },
-      },
-    });
+    return completeLoginSession(req, res, user);
   } catch (err) {
     console.error('[auth-rbac] Login error:', err);
     return res.status(500).json({
       success: false,
       message: 'Internal server error during login',
+    });
+  }
+};
+
+// POST /api/v1/auth/2fa/setup (Authenticated UR-05 / UR-07)
+const setup2fa = async (req, res) => {
+  try {
+    if (!TWO_FA_REQUIRED_ROLES.includes(req.user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: 'TOTP 2FA setup is restricted to UR-05 and UR-07 roles',
+      });
+    }
+
+    const user = await User.findById(req.user.userId).select('+totp_secret_enc');
+    if (!user || !user.is_active) {
+      return res.status(404).json({
+        success: false,
+        message: 'Active user not found',
+      });
+    }
+
+    const { base32Secret } = generateTotpSecret();
+    user.totp_secret_enc = encryptSecret(base32Secret);
+    await user.save();
+
+    const otpauthUrl = buildOtpAuthUri(user.email, base32Secret);
+
+    return res.status(200).json({
+      success: true,
+      message: '2FA secret generated. Verify a 6-digit code via /2fa/verify to enable.',
+      data: {
+        secret: base32Secret,
+        otpauth_url: otpauthUrl,
+      },
+    });
+  } catch (err) {
+    console.error('[auth-rbac] 2FA setup error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error during 2FA setup',
+    });
+  }
+};
+
+// POST /api/v1/auth/2fa/verify (Supports either temp_token login completion or authenticated activation)
+const verify2fa = async (req, res) => {
+  try {
+    const { code, temp_token } = req.body;
+
+    if (!code || !/^\d{6}$/.test(String(code).trim())) {
+      return res.status(400).json({
+        success: false,
+        message: 'A valid 6-digit TOTP code is required',
+      });
+    }
+
+    if (temp_token) {
+      let decoded;
+      try {
+        decoded = jwt.verify(temp_token, process.env.JWT_ACCESS_SECRET);
+      } catch (_) {
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid or expired 2FA temporary token',
+        });
+      }
+
+      if (decoded.purpose !== '2FA_PENDING' || !decoded.userId) {
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid 2FA token purpose',
+        });
+      }
+
+      const user = await User.findById(decoded.userId).select('+totp_secret_enc');
+      if (!user || !user.is_active || !user.totp_secret_enc) {
+        return res.status(401).json({
+          success: false,
+          message: '2FA is not configured for this account',
+        });
+      }
+
+      const secretBase32 = decryptSecret(user.totp_secret_enc);
+      if (!verifyTotpCode(secretBase32, code)) {
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid 2FA code',
+        });
+      }
+
+      return completeLoginSession(req, res, user);
+    }
+
+    if (!req.user || !req.user.userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication or temp_token is required for 2FA verification',
+      });
+    }
+
+    const user = await User.findById(req.user.userId).select('+totp_secret_enc');
+    if (!user || !user.is_active || !user.totp_secret_enc) {
+      return res.status(400).json({
+        success: false,
+        message: 'Run /2fa/setup first before verifying',
+      });
+    }
+
+    const secretBase32 = decryptSecret(user.totp_secret_enc);
+    if (!verifyTotpCode(secretBase32, code)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid 2FA code',
+      });
+    }
+
+    user.is_2fa_enabled = true;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Two-factor authentication enabled successfully',
+      data: {
+        is_2fa_enabled: true,
+      },
+    });
+  } catch (err) {
+    console.error('[auth-rbac] 2FA verify error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error during 2FA verification',
     });
   }
 };
@@ -294,6 +463,8 @@ const getMe = async (req, res) => {
 module.exports = {
   register,
   login,
+  setup2fa,
+  verify2fa,
   refresh,
   logout,
   getMe,

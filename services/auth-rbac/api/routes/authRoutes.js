@@ -5,6 +5,8 @@ const verifyJwt = require('../middlewares/verifyJwt');
 const {
   register,
   login,
+  setup2fa,
+  verify2fa,
   refresh,
   logout,
   getMe,
@@ -34,9 +36,11 @@ router.get('/health', async (req, res) => {
   });
 });
 
-// Auth & Token Endpoints
+// Auth, 2FA & Token Endpoints
 router.post('/register', register);
 router.post('/login', login);
+router.post('/2fa/setup', verifyJwt, setup2fa);
+router.post('/2fa/verify', verify2fa);
 router.post('/refresh', refresh);
 router.post('/logout', logout);
 router.get('/me', verifyJwt, getMe);
