@@ -1,0 +1,1 @@
+ci: add github actions workflow for SDD spec, infra, and auth-rbac syntax checks

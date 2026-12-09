@@ -1,0 +1,50 @@
+name: FoodCourt Microservices CI
+
+on:
+  push:
+    branches: ["main", "develop", "feat/**", "fix/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  validate-specs-and-syntax:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify SDD specification files exist
+        run: |
+          test -f AGENTS.md
+          test -f opencode.json
+          test -f docs/SRS_SPEC.md
+          test -f docs/DATA_CONTRACTS.md
+          test -f docs/TASKS.md
+          test -f docs/HANDOFF_STATE.md
+          echo "All SDD specification files verified."
+
+      - name: Validate JSON and Infra scripts syntax
+        run: |
+          node -e "JSON.parse(require('fs').readFileSync('opencode.json', 'utf8'));"
+          node -e "JSON.parse(require('fs').readFileSync('infra/rabbitmq/definitions.json', 'utf8'));"
+          node --check infra/mongo/init-indexes.js
+          echo "Infra configs and JSON contracts are valid."
+
+      - name: Check syntax of auth-rbac JavaScript files
+        run: |
+          find services/auth-rbac/api -type f -name "*.js" -print0 | xargs -0 -n1 node --check
+          echo "All auth-rbac JS files passed node --check."
+
+      - name: Check for forbidden cross-service imports
+        run: |
+          if grep -rn "services/" services/auth-rbac/api/; then
+            echo "ERROR: Forbidden cross-service import detected!"
+            exit 1
+          fi
+          echo "Zero cross-service imports verified."

@@ -1,0 +1,145 @@
+{
+  "rabbit_version": "3.13.0",
+  "vhosts": [
+    { "name": "/" }
+  ],
+  "exchanges": [
+    {
+      "name": "fc.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "fc.dlx",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "q.dlq.failed",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "q.billing.order_split",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "fc.dlx",
+        "x-dead-letter-routing-key": "dlq.failed"
+      }
+    },
+    {
+      "name": "q.realtime.broadcast",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-message-ttl": 60000
+      }
+    },
+    {
+      "name": "q.audit.worm",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "fc.dlx",
+        "x-dead-letter-routing-key": "dlq.failed"
+      }
+    },
+    {
+      "name": "q.analytics.cqrs",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "fc.dlx",
+      "vhost": "/",
+      "destination": "q.dlq.failed",
+      "destination_type": "queue",
+      "routing_key": "dlq.failed",
+      "arguments": {}
+    },
+    {
+      "source": "fc.events",
+      "vhost": "/",
+      "destination": "q.billing.order_split",
+      "destination_type": "queue",
+      "routing_key": "order.split",
+      "arguments": {}
+    },
+    {
+      "source": "fc.events",
+      "vhost": "/",
+      "destination": "q.realtime.broadcast",
+      "destination_type": "queue",
+      "routing_key": "order.#",
+      "arguments": {}
+    },
+    {
+      "source": "fc.events",
+      "vhost": "/",
+      "destination": "q.realtime.broadcast",
+      "destination_type": "queue",
+      "routing_key": "menu.#",
+      "arguments": {}
+    },
+    {
+      "source": "fc.events",
+      "vhost": "/",
+      "destination": "q.realtime.broadcast",
+      "destination_type": "queue",
+      "routing_key": "stall.#",
+      "arguments": {}
+    },
+    {
+      "source": "fc.events",
+      "vhost": "/",
+      "destination": "q.audit.worm",
+      "destination_type": "queue",
+      "routing_key": "audit.#",
+      "arguments": {}
+    },
+    {
+      "source": "fc.events",
+      "vhost": "/",
+      "destination": "q.audit.worm",
+      "destination_type": "queue",
+      "routing_key": "payment.#",
+      "arguments": {}
+    },
+    {
+      "source": "fc.events",
+      "vhost": "/",
+      "destination": "q.audit.worm",
+      "destination_type": "queue",
+      "routing_key": "auth.#",
+      "arguments": {}
+    },
+    {
+      "source": "fc.events",
+      "vhost": "/",
+      "destination": "q.analytics.cqrs",
+      "destination_type": "queue",
+      "routing_key": "payment.confirmed",
+      "arguments": {}
+    }
+  ]
+}

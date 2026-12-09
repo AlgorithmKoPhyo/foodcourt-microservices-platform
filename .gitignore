@@ -1,0 +1,22 @@
+# Environment variables
+.env
+.env.local
+
+# Dependencies
+node_modules/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Next.js build output
+frontend/.next/.env
+.env.local
+node_modules/
+keys/*.pem
+keys/*.key
+*.log
+.DS_Store
+Thumbs.db
+frontend/.next/

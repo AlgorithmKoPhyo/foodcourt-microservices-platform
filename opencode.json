@@ -1,0 +1,8 @@
+{
+  "instructions": [
+    "AGENTS.md",
+    "docs/SRS_SPEC.md",
+    "docs/DATA_CONTRACTS.md",
+    "docs/HANDOFF_STATE.md"
+  ]
+}
