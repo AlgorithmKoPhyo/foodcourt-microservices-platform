@@ -1,6 +1,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const redis = require('../config/redis');
+const { checkS3Health } = require('../config/s3');
 const verifyJwt = require('../middlewares/verifyJwt');
 const { requireRole, enforceStallOwnership } = require('../middlewares/requireRole');
 const {
@@ -12,6 +13,10 @@ const {
   createMenuItem,
   updateMenuItem,
   deleteMenuItem,
+  generateTableQr,
+  verifyTableQr,
+  toggleMenuItem86,
+  uploadMenuItemImage,
 } = require('../controllers/stallMenuController');
 
 const router = express.Router();
@@ -26,6 +31,7 @@ router.get('/health', async (req, res) => {
   } catch (_) {
     redisState = 'disconnected';
   }
+  const s3State = await checkS3Health();
 
   return res.status(200).json({
     success: true,
@@ -34,9 +40,18 @@ router.get('/health', async (req, res) => {
     dependencies: {
       mongodb: mongoState,
       redis: redisState,
+      s3: s3State,
     },
   });
 });
+
+// Table QR Generation & Verification Routes (placed before /:stallId)
+router.post('/tables/qr', verifyJwt, requireRole('UR-06', 'UR-07'), generateTableQr);
+router.get('/tables/verify/:token', verifyTableQr);
+
+// Menu Item 86 Toggle & Image Upload Routes
+router.patch('/:id/86', verifyJwt, requireRole('UR-03', 'UR-06', 'UR-07'), toggleMenuItem86);
+router.post('/:id/image', verifyJwt, requireRole('UR-03', 'UR-06', 'UR-07'), uploadMenuItemImage);
 
 // Public / Customer Browsing Routes
 router.get('/', listStalls);

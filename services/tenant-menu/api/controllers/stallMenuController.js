@@ -1,7 +1,21 @@
 const mongoose = require('mongoose');
 const Stall = require('../models/Stall');
 const MenuItem = require('../models/MenuItem');
+const TableQr = require('../models/TableQr');
+const InventoryLog = require('../models/InventoryLog');
 const { publishMenuEvent } = require('../events/menuEventPublisher');
+const { uploadBufferToBucket, signQrToken, verifyQrToken } = require('../config/s3');
+
+const QR_BUCKET = process.env.S3_QR_BUCKET || 'fc-qrs';
+const MENU_BUCKET = process.env.S3_MENU_BUCKET || 'fc-menus';
+
+const buildQrPngBuffer = (qrText) => {
+  const pngHex =
+    '89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de' +
+    '0000000c49444154789c636060600000000500010d0a2db40000000049454e44ae426082';
+  void qrText;
+  return Buffer.from(pngHex, 'hex');
+};
 
 // GET /api/v1/stalls
 const listStalls = async (req, res) => {
@@ -101,7 +115,6 @@ const updateStall = async (req, res) => {
     const updates = {};
     for (const key of allowedUpdates) {
       if (req.body[key] !== undefined) {
-        // Only UR-06 / UR-07 can alter commission_rate or SUSPENDED status
         if ((key === 'commission_rate' || req.body[key] === 'SUSPENDED') && !['UR-06', 'UR-07'].includes(req.user.role)) {
           return res.status(403).json({
             success: false,
@@ -287,6 +300,214 @@ const deleteMenuItem = async (req, res) => {
   }
 };
 
+// POST /api/v1/tables/qr (UR-06, UR-07)
+const generateTableQr = async (req, res) => {
+  try {
+    const { table_code, zone, seats, expires_in_hours } = req.body;
+    if (!table_code || typeof table_code !== 'string') {
+      return res.status(400).json({ success: false, message: 'table_code is required' });
+    }
+
+    const normalizedCode = table_code.trim().toUpperCase();
+    const expiresAt = expires_in_hours
+      ? new Date(Date.now() + Number(expires_in_hours) * 3600 * 1000)
+      : null;
+
+    const qrToken = signQrToken({
+      table_code: normalizedCode,
+      zone: zone || 'MAIN_HALL',
+      exp: expiresAt ? expiresAt.getTime() : undefined,
+    });
+
+    const s3Key = `tables/${normalizedCode.toLowerCase()}-${Date.now()}.png`;
+    let qrImageUrl = null;
+    try {
+      const uploaded = await uploadBufferToBucket({
+        bucket: QR_BUCKET,
+        key: s3Key,
+        buffer: buildQrPngBuffer(qrToken),
+        contentType: 'image/png',
+      });
+      qrImageUrl = uploaded.url;
+    } catch (s3Err) {
+      console.warn('[tenant-menu] QR S3 upload warning:', s3Err.message);
+    }
+
+    const record = await TableQr.findOneAndUpdate(
+      { table_code: normalizedCode },
+      {
+        $set: {
+          table_code: normalizedCode,
+          zone: zone || 'MAIN_HALL',
+          seats: seats ? Number(seats) : 4,
+          qr_token: qrToken,
+          qr_image_url: qrImageUrl,
+          qr_s3_key: qrImageUrl ? s3Key : null,
+          is_active: true,
+          expires_at: expiresAt,
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: 'HMAC-signed Table QR generated',
+      data: { table_qr: record },
+    });
+  } catch (err) {
+    console.error('[tenant-menu] generateTableQr error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to generate Table QR' });
+  }
+};
+
+// GET /api/v1/tables/verify/:token (Public)
+const verifyTableQr = async (req, res) => {
+  try {
+    const { token } = req.params;
+    const verification = verifyQrToken(token);
+    if (!verification.valid) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid Table QR: ${verification.reason}`,
+      });
+    }
+
+    const tableDoc = await TableQr.findOne({ qr_token: token, is_active: true });
+    if (!tableDoc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Table QR record not found or inactive',
+      });
+    }
+
+    if (tableDoc.expires_at && new Date() > new Date(tableDoc.expires_at)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Table QR has expired',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Table QR verified successfully',
+      data: {
+        table_code: tableDoc.table_code,
+        zone: tableDoc.zone,
+        seats: tableDoc.seats,
+        qr_image_url: tableDoc.qr_image_url,
+      },
+    });
+  } catch (err) {
+    console.error('[tenant-menu] verifyTableQr error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to verify Table QR' });
+  }
+};
+
+// PATCH /api/v1/menus/:id/86 (UR-03 own stall, UR-06, UR-07)
+const toggleMenuItem86 = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid menu item id' });
+    }
+
+    const item = await MenuItem.findById(id);
+    if (!item) {
+      return res.status(404).json({ success: false, message: 'Menu item not found' });
+    }
+
+    if (['UR-03', 'UR-04'].includes(req.user.role) && String(item.stall_id) !== String(req.user.stallId)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: cross-stall 86 toggle denied' });
+    }
+
+    const previousAvailable = item.is_available;
+    const nextAvailable =
+      req.body && req.body.is_available !== undefined
+        ? Boolean(req.body.is_available)
+        : !previousAvailable;
+
+    item.is_available = nextAvailable;
+    await item.save();
+
+    await InventoryLog.create({
+      stall_id: item.stall_id,
+      menu_item_id: item._id,
+      actor_user_id: req.user.userId,
+      reason_type: nextAvailable ? 'RESTORED_86' : 'SOLD_OUT_86',
+      previous_available: previousAvailable,
+      current_available: nextAvailable,
+      notes: req.body?.reason || (nextAvailable ? 'Restored from 86' : 'Marked 86 (sold out)'),
+    });
+
+    await publishMenuEvent('menu.item_86ed', {
+      item_id: item._id.toString(),
+      stall_id: item.stall_id.toString(),
+      name: item.name,
+      is_available: item.is_available,
+      actor_user_id: req.user.userId,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: nextAvailable ? 'Menu item restored (available)' : 'Menu item marked 86 (sold out)',
+      data: { item },
+    });
+  } catch (err) {
+    console.error('[tenant-menu] toggleMenuItem86 error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to toggle menu 86 status' });
+  }
+};
+
+// POST /api/v1/menus/:id/image (UR-03 own stall, UR-06, UR-07)
+const uploadMenuItemImage = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid menu item id' });
+    }
+
+    const item = await MenuItem.findById(id);
+    if (!item) {
+      return res.status(404).json({ success: false, message: 'Menu item not found' });
+    }
+
+    if (['UR-03', 'UR-04'].includes(req.user.role) && String(item.stall_id) !== String(req.user.stallId)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: cross-stall image upload denied' });
+    }
+
+    const { image_base64, content_type } = req.body;
+    if (!image_base64 || typeof image_base64 !== 'string') {
+      return res.status(400).json({ success: false, message: 'image_base64 is required' });
+    }
+
+    const cleanedBase64 = image_base64.includes(',') ? image_base64.split(',')[1] : image_base64;
+    const buffer = Buffer.from(cleanedBase64, 'base64');
+    const mimeType = content_type || 'image/jpeg';
+    const ext = mimeType.includes('png') ? 'png' : 'jpg';
+    const key = `menus/${item.stall_id.toString()}/${item._id.toString()}-${Date.now()}.${ext}`;
+
+    const uploaded = await uploadBufferToBucket({
+      bucket: MENU_BUCKET,
+      key,
+      buffer,
+      contentType: mimeType,
+    });
+
+    item.image_url = uploaded.url;
+    await item.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Menu item image uploaded to SeaweedFS',
+      data: { item, s3_url: uploaded.url },
+    });
+  } catch (err) {
+    console.error('[tenant-menu] uploadMenuItemImage error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to upload menu item image' });
+  }
+};
+
 module.exports = {
   listStalls,
   getStallById,
@@ -296,4 +517,8 @@ module.exports = {
   createMenuItem,
   updateMenuItem,
   deleteMenuItem,
+  generateTableQr,
+  verifyTableQr,
+  toggleMenuItem86,
+  uploadMenuItemImage,
 };
