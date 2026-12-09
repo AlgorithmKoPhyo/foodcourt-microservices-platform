@@ -27,7 +27,7 @@
 
 ## Phase 5: `realtime-notify` (:4005) & `audit-logging` (:4006)
 - [x] **Task 5.1**: `realtime-notify` Socket.IO + Redis adapter + `q.realtime.broadcast` consumer emitting to `stall:{id}`, `table:{id}`, `queue:court`.
-- [ ] **Task 5.2**: `audit-logging` append-only WORM consumer on `q.audit.worm` + device heartbeat endpoints (`/api/v1/health-monitor/heartbeat`).
+- [x] **Task 5.2**: `audit-logging` append-only WORM consumer on `q.audit.worm` + device heartbeat endpoints (`/api/v1/health-monitor/heartbeat`).
 
 ## Phase 6: `frontend` (:3000 | Next.js App Router)
 - [ ] **Task 6.1**: Next.js setup + Auth Login/2FA + Customer QR Menu & Multi-Stall Cart Checkout.
