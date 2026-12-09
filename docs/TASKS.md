@@ -21,9 +21,9 @@
 - [x] **Task 3.4**: KDS status state machine (`PATCH /api/v1/kds/sub-orders/:id/status` scoped to `stall_id`, publishing `order.status_updated`) + `GET /api/v1/queue/live`.
 
 ## Phase 4: `billing-settle` (:4004 | DB: `fc_billing` | S3: `fc-reports`)
-- [ ] **Task 4.1**: Base skeleton + `/api/v1/billing/health` + Models (`TaxConfig.js`, `Invoice.js`, `Payment.js`, `ZReport.js`, `StallSettlement.js`).
-- [ ] **Task 4.2**: RabbitMQ consumer on `q.billing.order_split` creating idempotent `UNPAID` invoices with `5%` tax.
-- [ ] **Task 4.3**: `POST /api/v1/payments/confirm` (`idempotency_key`, `CASH`/`MMQR`/`WALLET`) publishing `payment.confirmed` + Z-Report / Settlement endpoints.
+- [x] **Task 4.1**: Base skeleton + `/api/v1/billing/health` + Models (`TaxConfig.js`, `Invoice.js`, `Payment.js`, `ZReport.js`, `StallSettlement.js`).
+- [x] **Task 4.2**: RabbitMQ consumer on `q.billing.order_split` creating idempotent `UNPAID` invoices with `5%` tax.
+- [x] **Task 4.3**: `POST /api/v1/payments/confirm` (`idempotency_key`, `CASH`/`MMQR`/`WALLET`) publishing `payment.confirmed` + Z-Report / Settlement endpoints.
 
 ## Phase 5: `realtime-notify` (:4005) & `audit-logging` (:4006)
 - [ ] **Task 5.1**: `realtime-notify` Socket.IO + Redis adapter + `q.realtime.broadcast` consumer emitting to `stall:{id}`, `table:{id}`, `queue:court`.

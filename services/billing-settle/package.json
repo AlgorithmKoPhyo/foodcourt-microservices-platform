@@ -1,0 +1,16 @@
+{
+  "name": "foodcourt-billing-settle",
+  "version": "0.7.0",
+  "description": "Billing & Settlement microservice for Food Court Platform",
+  "main": "api/server.js",
+  "scripts": {
+    "start": "node api/server.js",
+    "dev": "nodemon api/server.js"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.4",
+    "express": "^4.21.2",
+    "ioredis": "^5.4.2",
+    "mongoose": "^8.9.5"
+  }
+}
