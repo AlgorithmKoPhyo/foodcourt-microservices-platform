@@ -15,10 +15,10 @@
 - [x] **Task 2.4**: Menu CRUD (`UR-03` scoped to `req.user.stallId`) with `fc-menus` image upload + `PATCH /api/v1/menus/:id/86` publishing `menu.item_86ed` to `fc.events`.
 
 ## Phase 3: `order-kds` (:4003 | DB: `fc_orders` | MQ: `fc.events`)
-- [ ] **Task 3.1**: Base skeleton + `/api/v1/orders/health` + Models (`MasterOrder.js`, `SubOrder.js`, `OutboxEvent.js`).
-- [ ] **Task 3.2**: Transactional `POST /api/v1/orders` (`client_uuid` idempotency + `rs0` ACID split into `sub_orders` + `outbox_events`).
-- [ ] **Task 3.3**: Background Outbox Relay Worker publishing `outbox_events` to RabbitMQ `fc.events` (`order.split`).
-- [ ] **Task 3.4**: KDS status state machine (`PATCH /api/v1/kds/sub-orders/:id/status` scoped to `stall_id`, publishing `order.status_updated`) + `GET /api/v1/queue/live`.
+- [x] **Task 3.1**: Base skeleton + `/api/v1/orders/health` + Models (`MasterOrder.js`, `SubOrder.js`, `OutboxEvent.js`).
+- [x] **Task 3.2**: Transactional `POST /api/v1/orders` (`client_uuid` idempotency + `rs0` ACID split into `sub_orders` + `outbox_events`).
+- [x] **Task 3.3**: Background Outbox Relay Worker publishing `outbox_events` to RabbitMQ `fc.events` (`order.split`).
+- [x] **Task 3.4**: KDS status state machine (`PATCH /api/v1/kds/sub-orders/:id/status` scoped to `stall_id`, publishing `order.status_updated`) + `GET /api/v1/queue/live`.
 
 ## Phase 4: `billing-settle` (:4004 | DB: `fc_billing` | S3: `fc-reports`)
 - [ ] **Task 4.1**: Base skeleton + `/api/v1/billing/health` + Models (`TaxConfig.js`, `Invoice.js`, `Payment.js`, `ZReport.js`, `StallSettlement.js`).
